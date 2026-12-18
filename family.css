@@ -895,3 +895,27 @@ dialog .row {
     white-space: normal;
   }
 }
+
+.subject-links {
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: .25rem;
+  margin: 0 0 .75rem;
+  font-size: .9rem;
+  font-weight: 650;
+}
+.subject-links > * {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 .45rem;
+  border-radius: .65rem;
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: .2em;
+}
+.subject-links span, .subject-links a:hover {
+  background: var(--soft);
+  text-decoration: none;
+}

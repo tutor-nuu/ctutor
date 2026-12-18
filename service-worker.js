@@ -1,6 +1,6 @@
 // Static assets only. A share link must never be used as a cache key.
 const prefix = 'ctutor-shell-' + new URL(self.registration.scope).pathname + '-';
-const cacheName = prefix + '20261218-3';
+const cacheName = prefix + '20261218-4';
 const files = [
   'index.html',
   'style.css',
