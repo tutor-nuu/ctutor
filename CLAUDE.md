@@ -1,4 +1,4 @@
-# Chinese Tutor — Architecture Notes
+# 写华语 — Architecture Notes
 
 ## No server
 
@@ -83,3 +83,15 @@ Migrations run in `Storage._migrate()` — keep them additive and idempotent.
   (`STICKER_BASE_URL` + id + `.png`)
 
 Nothing is bundled. The app must keep working as a single-file static deploy.
+
+## Local upgrade • December 2026
+
+The owner requested local artwork and offline resilience. This supersedes
+the CDN-only description above. Serve this directory unchanged as static
+files. No application build or backend. Keep vendor notices, use a new
+service-worker cache suffix for each asset revision, and keep shared URLs
+out of caches. Hanzi Writer 3.7.3 and LZString 1.5.0 are MIT licensed.
+The LZ decoder has a decoded-size guard. Six unmodified hanzi-writer-data
+2.0.1 files are distributed with vendor/ARPHICPL.TXT. Other glyphs use the
+original CDN, and dictionary lookup is optional. Keep ctutor_demo_v1
+separate from assessed storage and exports. Leave historical files intact.

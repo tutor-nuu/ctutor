@@ -84,27 +84,37 @@ const Storage = {
   _data: null, _KEY: 'ctutor_data',
   _load() {
     if (this._data) return this._data;
-    let isFresh = false;
     try {
-      const raw = localStorage.getItem(this._KEY);
-      if (raw) {
-        this._data = JSON.parse(raw);
-      } else {
-        this._data = this._default();
-        isFresh = true;
-      }
+      this.raw=localStorage.getItem(this._KEY);
+      this._data=this.raw===null ? this._default() : validateData(readJSON(this.raw),true);
       this._migrate();
-    } catch (e) { this._data = this._default(); isFresh = true; }
-    // First-run seed: drop a tiny sample lesson so the learner dashboard
-    // isn't an empty state on a brand new device. Only when storage was
-    // truly empty — never overwrite existing user data.
-    if (isFresh && this._data.lessons.length === 0) {
-      this._seedSampleLesson();
-      this._save();
-    }
+    } catch { return storageStop('This browser could not read your 写华语 save.'); }
+    if(this.raw===null){ this._seedSampleLesson(); this._save(); }
     return this._data;
   },
-  _save() { try { localStorage.setItem(this._KEY, JSON.stringify(this._data)); } catch(e){} },
+  _save() {
+    if(this.batch) return;
+    try {
+      const next=JSON.stringify(validateData(this._data,true));
+      requireData(next.length<=LIMIT && localStorage.getItem(this._KEY)===this.raw);
+      localStorage.setItem(this._KEY,next);
+      this.raw=next;
+    } catch {
+      this._data=null;
+      storageStop('Changes could not be saved, or another tab made an edit.');
+    }
+  },
+  transaction(fn) {
+    const before=this._load();
+    this._data=structuredClone(before);
+    this.batch=true;
+    let result;
+    try { result=fn(); validateData(this._data,true); }
+    catch(e){ this._data=before; throw e; }
+    finally { this.batch=false; }
+    this._save();
+    return result;
+  },
   _default() { return { pin: '1357', lessons: [], stickers: { owned: [], history: [], claims: {} } }; },
   _seedSampleLesson() {
     this._data.lessons.push({
@@ -116,28 +126,9 @@ const Storage = {
     });
   },
   _migrate() {
-    this._data.lessons.forEach(l => {
-      if (l.characters && !l.phrases) {
-        l.phrases = l.characters.map(c => c);
-        delete l.characters;
-        this._save();
-      }
-    });
-    if (!this._data.stickers) {
-      this._data.stickers = { owned: [], history: [], claims: {} };
-      this._save();
-    }
-    if (!this._data.stickers.claims) {
-      this._data.stickers.claims = {};
-      this._save();
-    }
-    // Legacy skipRequest stored as a plain string -> upgrade to object
-    this._data.lessons.forEach(l => {
-      if (typeof l.skipRequest === 'string') {
-        l.skipRequest = { id: 'legacy', status: l.skipRequest, createdAt: 0 };
-        this._save();
-      }
-    });
+    validateData(this._data,true);
+    this._data.stickers ??= {owned:[],history:[]};
+    this._data.stickers.claims ??= {};
   },
   getPin() { return this._load().pin; },
   setPin(pin) { this._load().pin = pin; this._save(); },
@@ -149,7 +140,10 @@ const Storage = {
   },
   updateLesson(id, name, phrases) {
     const l = this.getLesson(id); if (!l) return;
-    l.name = name; l.phrases = phrases; this._save();
+    if ((l.progress || l.skipRequest) && (l.name!==name || JSON.stringify(l.phrases)!==JSON.stringify(phrases))) {
+      alert('Finish the current lesson and any skip request first, or create a separate lesson.'); return false;
+    }
+    l.updatedAt=Date.now(); l.name = name; l.phrases = phrases; this._save();
   },
   deleteLesson(id) { const d = this._load(); d.lessons = d.lessons.filter(l => l.id !== id); this._save(); },
   addCompletion(lessonId, comp) {
@@ -241,7 +235,7 @@ const Storage = {
   setSkipRequest(lessonId, value) {
     const l = this.getLesson(lessonId); if (!l) return;
     if (value) l.skipRequest = value;
-    else delete l.skipRequest;
+    else if(l.skipRequest){ (l.closedRequests??=[]).push(l.skipRequest.id); delete l.skipRequest; }
     this._save();
   },
   getActiveSkipRequests() {
@@ -353,10 +347,10 @@ function init() {
   // callback was completely invisible — both to the user and to console
   // inspection on a phone.
   window.addEventListener('error', e => {
-    console.error('[unhandled error]', e.error || e.message, e.filename + ':' + e.lineno);
+    console.error('写华语 action interrupted at line',e.lineno);
   });
   window.addEventListener('unhandledrejection', e => {
-    console.error('[unhandled rejection]', e.reason);
+    console.error('写华语 could not finish an action.');
   });
   els.btnEnterLearner.addEventListener('click', () => enterLearnerMode());
   els.btnEnterParent.addEventListener('click', () => showPinEntry('parent'));
@@ -372,7 +366,12 @@ function init() {
     els.btnImportShowMore.classList.add('hidden');
   });
   els.btnImportCancel.addEventListener('click', closeImportDialog);
-  checkUrlImport();
+  // Remove transfer data before any save hydration or optional asset requests.
+  const query=location.search;
+  if([...new URLSearchParams(query).keys()].some(k=>['d','import','sa','sr'].includes(k)))
+    history.replaceState({},'',location.pathname);
+  setupFamily();
+  checkUrlImport(query);
   els.btnBack.addEventListener('click', navBack);
   els.btnHome.addEventListener('click', goHome);
   els.stickersCard.addEventListener('click', () => navigateTo('stickers', 'My Stickers'));
@@ -387,7 +386,7 @@ function init() {
   els.btnStickerUnclaim.addEventListener('click', confirmUnclaimSticker);
   els.btnStickerDetailClose.addEventListener('click', closeStickerDetail);
   els.stickerDetailComment.addEventListener('input', function() {
-    if (state.stickerDetailId != null && Storage.getStickerClaim(state.stickerDetailId)) {
+    if (state.mode==='parent' && state.stickerDetailId != null && Storage.getStickerClaim(state.stickerDetailId)) {
       Storage.setStickerClaimComment(state.stickerDetailId, this.value);
     }
   });
@@ -415,9 +414,8 @@ function init() {
   els.btnRetryFree.addEventListener('click', retryFree);
   els.btnFailSkip.addEventListener('click', () => { els.failDialog.classList.add('hidden'); skipCharacter(); });
   els.btnNetRetry.addEventListener('click', retryAfterNetError);
-  els.btnBackToLessons.addEventListener('click', () => navigateTo('learner', 'Lessons'));
+  els.btnBackToLessons.addEventListener('click', () => enterLearnerMode());
   els.btnCompleteLesson.addEventListener('click', completeLesson);
-  document.addEventListener('dblclick', e => e.preventDefault());
 }
 document.addEventListener('DOMContentLoaded', init);
 
@@ -426,33 +424,38 @@ document.addEventListener('DOMContentLoaded', init);
 // ============================================
 function navigateTo(screenId, title, opts) {
   opts = opts || {};
+  leaveActivity();
+  if (screenId==='home') {state.mode=null; state.navStack=[];}
+  if (screenId==='practice' && state.activeSectionId==='tingxie') title='听写';
+  if (screenId==='lesson-review') renderLessonReview();
   // Close any open sticker detail when navigating away
   if (els.stickerDetailDialog && !els.stickerDetailDialog.classList.contains('hidden')) {
     closeStickerDetail();
   }
   document.querySelectorAll('.screen').forEach(s => { s.classList.add('hidden'); s.classList.remove('active'); });
-  const showTop = screenId !== 'home';
+  const showTop = true;
   els.topBar.classList.toggle('hidden', !showTop);
   const target = $('screen-' + screenId);
   target.classList.remove('hidden'); target.classList.add('active');
   target.classList.toggle('has-topbar', showTop);
   if (showTop) {
     els.topTitle.textContent = title || '';
-    const isDashboard = ['learner','parent'].includes(screenId);
+    const isDashboard = ['learner','parent','home'].includes(screenId);
     els.btnBack.classList.toggle('hidden', isDashboard);
-    els.btnHome.classList.toggle('hidden', !isDashboard);
+    els.btnHome.classList.add('hidden');
   }
   if (!opts.replace) state.navStack.push({ screenId, title });
   if (screenId === 'learner') renderLearnerDashboard();
   if (screenId === 'parent') renderParentDashboard();
   if (screenId === 'section-menu') renderSectionMenu();
   if (screenId === 'stickers') renderStickerBook();
+  dress(screenId);
 }
 function navBack() {
   if (state.navStack.length > 1) { state.navStack.pop(); const p = state.navStack[state.navStack.length-1]; navigateTo(p.screenId, p.title, {replace:true}); }
   else navigateTo('home');
 }
-function handleModeSwitch() { state.mode === 'learner' ? showPinEntry('parent') : enterLearnerMode(); }
+function handleModeSwitch() { state.mode === 'parent' ? enterLearnerMode() : (goHome(),showPinEntry('parent')); }
 function goHome() { state.mode=null; state.navStack=[]; navigateTo('home'); }
 function enterLearnerMode() { state.mode='learner'; state.navStack=[]; navigateTo('learner','Lessons'); }
 function enterParentMode() { state.mode='parent'; state.navStack=[]; navigateTo('parent','Parent / Teacher'); }
@@ -515,6 +518,8 @@ function renderLearnerDashboard() {
       });
     });
     card.addEventListener('click', () => startLesson(lesson.id));
+    card.querySelector('.lesson-card-reward').textContent=stage(lesson)+'  →';
+    if(lesson.progress) card.querySelector('.lesson-card-badge').textContent='In progress';
     els.lessonListLearner.appendChild(card);
   });
 }
@@ -541,6 +546,7 @@ function markSkipApprovedLocally(lessonId) {
   const lesson = Storage.getLesson(lessonId); if (!lesson) return null;
   const req = lesson.skipRequest;
   if (!req || !req.id) return null;
+  if(req.status==='approved') return req;
   const updated = { id: req.id, status: 'approved', createdAt: req.createdAt, approvedAt: Date.now() };
   Storage.setSkipRequest(lessonId, updated);
   return updated;
@@ -586,11 +592,11 @@ async function shareSkipRequest(lessonId) {
   const payload = { t: 'sr', rid: rid, lid: lessonId, ln: lesson.name, ph: lesson.phrases, at: createdAt };
   const encoded = LZString.compressToEncodedURIComponent(JSON.stringify(payload));
   const url = location.origin + location.pathname + '?sr=' + encoded;
-  const text = 'Chinese Tutor skip request for "' + lesson.name + '": ' + url;
+  const text = '写华语 skip request for "' + lesson.name + '": ' + url;
 
   if (navigator.share) {
     try { await navigator.share({ text: text }); return; }
-    catch (e) { if (e.name !== 'AbortError') console.warn('share failed:', e); }
+    catch (e) { if (e.name === 'AbortError') return; }
   }
   if (navigator.clipboard) {
     try { await navigator.clipboard.writeText(text); alert('Skip request link copied to clipboard'); return; }
@@ -608,11 +614,11 @@ async function shareSkipApproval(lessonId) {
   const payload = { t: 'sa', rid: updated.id, lid: lessonId, ln: lesson.name, ph: lesson.phrases, at: updated.approvedAt };
   const encoded = LZString.compressToEncodedURIComponent(JSON.stringify(payload));
   const url = location.origin + location.pathname + '?sa=' + encoded;
-  const text = 'Chinese Tutor skip approved for "' + lesson.name + '": ' + url;
+  const text = '写华语 skip approved for "' + lesson.name + '": ' + url;
 
   if (navigator.share) {
     try { await navigator.share({ text: text }); return; }
-    catch (e) { if (e.name !== 'AbortError') console.warn('share failed:', e); }
+    catch (e) { if (e.name === 'AbortError') return; }
   }
   if (navigator.clipboard) {
     try { await navigator.clipboard.writeText(text); alert('Approval link copied to clipboard'); return; }
@@ -623,9 +629,10 @@ async function shareSkipApproval(lessonId) {
 
 function findLessonByIdentity(lessonId, name, phrases) {
   let l = Storage.getLesson(lessonId);
-  if (l) return l;
-  const key = lessonKey({ name: name, phrases: phrases });
-  return Storage.getLessons().find(x => lessonKey(x) === key) || null;
+  const key=lessonKey({name,phrases});
+  if(l) return lessonKey(l)===key ? l : null;
+  const matches=Storage.getLessons().filter(x=>lessonKey(x)===key);
+  return matches.length===1 ? matches[0] : null;
 }
 
 function ingestSkipRequest(payload) {
@@ -634,12 +641,15 @@ function ingestSkipRequest(payload) {
     return;
   }
   const local = findLessonByIdentity(payload.lid, payload.ln, payload.ph || []);
+  if(local && !confirm('Receive a skip request for '+local.name+'? A parent still needs to approve.')) return;
   if (!local) {
     alert('Skip request received for "' + payload.ln + '" but no matching lesson exists on this device. Import the lesson first.');
     return;
   }
   // Avoid clobbering an already-approved request with the same id
   const existing = local.skipRequest;
+  if(local.closedRequests?.includes(payload.rid) || existing?.id===payload.rid && existing.status==='pending') return;
+  if(existing && existing.id!==payload.rid) return alert('Resolve the current request first.');
   if (existing && existing.id === payload.rid && existing.status === 'approved') {
     alert('This skip request was already approved.');
     return;
@@ -659,7 +669,8 @@ function ingestSkipApproval(payload) {
     return;
   }
   const req = local.skipRequest;
-  if (!req || req.id !== payload.rid) {
+  if(req?.status==='approved' && req.id===payload.rid) return;
+  if (!req || req.id !== payload.rid || payload.at < req.createdAt) {
     alert('Skip approval received for "' + local.name + '" but it does not match a pending request on this device.');
     return;
   }
@@ -775,7 +786,7 @@ function makeStickerTile(id, isOwned, isClaimed) {
     const img = document.createElement('img');
     img.loading = 'lazy';
     img.src = stickerUrl(id);
-    img.alt = '';
+    img.alt = 'Sticker '+id; tile.setAttribute('aria-label',img.alt);
     tile.appendChild(img);
     tile.addEventListener('click', () => openStickerDetail(id));
   } else {
@@ -798,7 +809,7 @@ function openStickerDetail(id) {
   els.stickerDetailImg.src = stickerUrl(id);
   // Name: show cached immediately if any, otherwise fetch
   const cachedName = getStickerNamesCache()[id];
-  els.stickerDetailName.textContent = cachedName || '\u2026';
+  els.stickerDetailName.textContent = cachedName || 'Sticker '+id;
   if (!cachedName) {
     fetchStickerName(id).then(name => {
       if (state.stickerDetailId === id && name) {
@@ -837,7 +848,7 @@ function closeStickerDetail() {
 }
 
 function confirmClaimSticker() {
-  if (state.stickerDetailId == null) return;
+  if (state.mode!=='parent' || state.stickerDetailId == null) return;
   Storage.claimSticker(state.stickerDetailId, els.stickerDetailComment.value);
   closeStickerDetail();
   renderStickerBook();
@@ -845,7 +856,7 @@ function confirmClaimSticker() {
 }
 
 function confirmUnclaimSticker() {
-  if (state.stickerDetailId == null) return;
+  if (state.mode!=='parent' || state.stickerDetailId == null) return;
   Storage.unclaimSticker(state.stickerDetailId);
   closeStickerDetail();
   renderStickerBook();
@@ -900,10 +911,10 @@ function addPhraseInput(value) {
   row.className = 'phrase-input-row';
   const input = document.createElement('input');
   input.type = 'text'; input.className = 'phrase-field';
-  input.placeholder = 'Type a phrase'; input.lang = 'zh'; input.autocomplete = 'off';
+  input.setAttribute('aria-label','Chinese phrase'); input.placeholder = 'Type a phrase'; input.lang = 'zh'; input.autocomplete = 'off';
   input.value = value || '';
   const btn = document.createElement('button');
-  btn.type = 'button'; btn.className = 'btn-remove-phrase'; btn.textContent = '\u00d7';
+  btn.type = 'button'; btn.setAttribute('aria-label','Remove phrase'); btn.className = 'btn-remove-phrase'; btn.textContent = '\u00d7';
   btn.addEventListener('click', () => removePhraseInput(row));
   input.addEventListener('input', () => handlePhraseFieldInput(input));
   row.appendChild(input); row.appendChild(btn);
@@ -920,10 +931,14 @@ function removePhraseInput(row) {
 }
 
 function handlePhraseFieldInput(input) {
-  const val = input.value;
+  input.setCustomValidity(''); const val = input.value;
   // Check for delimiters — auto-split
   if (PHRASE_DELIM.test(val)) {
     const parts = parsePhrases(val);
+    if(parts.length + els.phraseInputsContainer.children.length - 1 > MAX_PHRASES){
+      input.setCustomValidity('Split this into lessons of up to 20 phrases.'); input.reportValidity();
+      els.btnSaveLesson.disabled=true;return;
+    }
     if (parts.length > 1) {
       input.value = parts[0];
       for (let i = 1; i < parts.length; i++) {
@@ -969,8 +984,11 @@ function showCreateLesson(editId) {
 function validateLessonInput() {
   const name = els.lessonNameInput.value.trim();
   const phrases = getPhraseFieldValues();
+  for(const f of document.querySelectorAll('.phrase-field')){
+    if(!PHRASE_DELIM.test(f.value)) f.setCustomValidity('');
+  }
   els.lessonPhraseCount.textContent = phrases.length + ' / ' + MAX_PHRASES + ' phrases';
-  els.lessonPhraseCount.style.color = (phrases.length >= 1 && phrases.length <= MAX_PHRASES) ? '#4CAF50' : '#888';
+  els.lessonPhraseCount.style.color = phrases.length ? '#167253' : '#4e5570';
   els.lessonPhrasePreview.innerHTML = '';
   phrases.forEach(p => {
     const pill = document.createElement('span'); pill.className = 'phrase-pill'; pill.textContent = p;
@@ -978,14 +996,18 @@ function validateLessonInput() {
   });
   // Hide add button at max
   els.btnAddPhrase.style.display = (els.phraseInputsContainer.querySelectorAll('.phrase-input-row').length >= MAX_PHRASES) ? 'none' : '';
-  els.btnSaveLesson.disabled = !(name.length > 0 && phrases.length >= 1 && phrases.length <= MAX_PHRASES);
+  els.btnSaveLesson.disabled = !!document.querySelector('.phrase-field:invalid') || !(name.length > 0 && phrases.length >= 1 && phrases.length <= MAX_PHRASES);
 }
 
 function saveLesson() {
   const name = els.lessonNameInput.value.trim();
   const phrases = getPhraseFieldValues();
   if (!name || phrases.length < 1 || phrases.length > MAX_PHRASES) return;
-  if (state.editingLessonId) Storage.updateLesson(state.editingLessonId, name, phrases);
+  if(document.querySelector('.phrase-field:invalid')) return;
+  if(new Set(phrases).size!==phrases.length && !confirm('Keep the repeated phrases as separate practice items?')) return;
+  if ([...document.querySelectorAll('.phrase-field')].some(f=>f.value && f.value!==extractCJK(f.value)) &&
+      !confirm('Only the Chinese characters in the preview will be saved. Continue?')) return;
+  if (state.editingLessonId) { if(Storage.updateLesson(state.editingLessonId, name, phrases)===false) return; }
   else Storage.createLesson(name, phrases);
   state.editingLessonId = null; navBack();
 }
@@ -1001,6 +1023,8 @@ function showLessonReview(lessonId) {
 function renderLessonReview() {
   const l = Storage.getLesson(state.currentLessonId); if (!l) return;
   els.reviewName.textContent = l.name;
+  $('insight').textContent=stage(l)+' · '+l.phrases.length+' phrases. '+(l.progress?.revisionAttempts?.length ?
+  'Review from dictation: '+[...new Set(l.progress.revisionAttempts.flatMap(r=>r.phrases.map(i=>l.phrases[i])))].join('、') : 'Attempts count stroke errors and skips. Completion points include corrections.');
   els.reviewPhrases.innerHTML = l.phrases.map(p => '<span class="phrase-pill">' + esc(p) + '</span>').join('');
 
   // Practice attempts
@@ -1022,6 +1046,12 @@ function renderLessonReview() {
       '<div class="attempt-meta">' + dateStr + '</div></div>' +
       '<div class="attempt-stats">' + chars + ' chars &middot; ' +
       '<span class="' + status + '">' + mistakes + ' miss' + (skipped ? ' &middot; ' + skipped + ' skip' : '') + '</span></div>';
+    if(object(att.results)){
+      const results=Object.values(att.results).flat();
+      const summary=document.createElement('p');
+      summary.textContent=results.filter(x=>x===true).length+' / '+results.length+' within the stroke threshold';
+      item.append(summary);
+    }
     els.reviewAttempts.appendChild(item);
   });
 
@@ -1113,9 +1143,9 @@ async function shareData() {
         // `text` and `url` as separate fields makes iOS Messages split them
         // into two bubbles; one combined text field stays as one message
         // and iOS still autolinks the URL.
-        await navigator.share({ text: 'Tap to import Chinese Tutor data: ' + url });
+        await navigator.share({ text: 'Tap to import 写华语 data: ' + url });
         return;
-      } catch (e) { if (e.name !== 'AbortError') console.warn('share failed:', e); }
+      } catch (e) { if (e.name === 'AbortError') return; }
     }
     // Fallback: copy to clipboard
     if (navigator.clipboard) {
@@ -1130,10 +1160,10 @@ async function shareData() {
   try {
     const file = new File([blob], filename, { type: 'application/json' });
     if (navigator.canShare && navigator.canShare({ files: [file] })) {
-      await navigator.share({ files: [file], title: 'Chinese Tutor Data' });
+      await navigator.share({ files: [file], title: '写华语 Data' });
       return;
     }
-  } catch (e) { if (e.name !== 'AbortError') console.warn('file share failed:', e); }
+  } catch (e) { if (e.name === 'AbortError') return; }
 
   // Final fallback: download
   downloadBlob(blob, filename);
@@ -1142,14 +1172,15 @@ async function shareData() {
 function importData(event) {
   const file = event.target.files[0];
   if (!file) return;
+  if(file.size>LIMIT*3) return alert('Backup too large.');
   const reader = new FileReader();
   reader.onload = function(e) {
     try {
-      const data = JSON.parse(e.target.result);
+      const data = readJSON(e.target.result);
       if (!data || !Array.isArray(data.lessons)) throw new Error('Missing lessons array');
       showImportDialog(data);
     } catch (err) {
-      alert('Failed to import: ' + err.message);
+      alert(err instanceof SyntaxError ? 'Unreadable backup.' : 'Failed to import. ' + err.message);
     }
   };
   reader.readAsText(file);
@@ -1158,7 +1189,7 @@ function importData(event) {
 
 let pendingImportData = null;
 function showImportDialog(data) {
-  pendingImportData = data;
+  pendingImportData = validateData(data);
   els.importSummary.textContent = data.lessons.length + ' lesson(s) in file';
   els.btnImportMoreOptions.classList.add('hidden');
   els.btnImportShowMore.classList.remove('hidden');
@@ -1174,31 +1205,28 @@ function doImport(mode) {
     let result;
     if (mode === 'replace') {
       if (!confirm('This will REPLACE all existing lessons and progress. Are you sure?')) return;
-      result = replaceImportedData(pendingImportData);
+      result = Storage.transaction(()=>replaceImportedData(structuredClone(pendingImportData)));
     } else {
-      result = mergeImportedData(pendingImportData);
+      result = Storage.transaction(()=>mergeImportedData(structuredClone(pendingImportData)));
     }
     closeImportDialog();
     alert(mode === 'replace'
       ? 'Replaced with ' + result.total + ' lesson(s).'
       : 'Imported ' + result.added + ' new lesson(s), merged ' + result.merged + ' existing.');
+    if(active('home')) dress('home');
     if (state.mode === 'learner') renderLearnerDashboard();
     if (state.mode === 'parent') renderParentDashboard();
   } catch (err) {
-    alert('Failed to import: ' + err.message);
+    alert(err instanceof SyntaxError ? 'Unreadable backup.' : 'Failed to import. ' + err.message);
   }
 }
 
 function replaceImportedData(data) {
-  if (!data || !Array.isArray(data.lessons)) throw new Error('Invalid payload: missing lessons array');
+  validateData(data);
   const cur = Storage._load();
   cur.lessons = data.lessons;
   if (data.stickers && Array.isArray(data.stickers.owned)) {
-    cur.stickers = {
-      owned: data.stickers.owned.slice(),
-      history: Array.isArray(data.stickers.history) ? data.stickers.history.slice() : [],
-      claims: (data.stickers.claims && typeof data.stickers.claims === 'object') ? Object.assign({}, data.stickers.claims) : {},
-    };
+    cur.stickers = {...data.stickers,claims:data.stickers.claims||{}};
   }
   Storage._save();
   return { total: data.lessons.length };
@@ -1212,24 +1240,27 @@ function lessonKey(l) {
   return name + '::' + phrases;
 }
 function mergeImportedData(data) {
-  if (!data || !Array.isArray(data.lessons)) throw new Error('Invalid payload: missing lessons array');
+  validateData(data);
   const cur = Storage._load();
-  const localById = {};
-  const localByKey = {};
+  const localById = Object.create(null), remap=new Map();
+  const localByKey = Object.create(null);
   cur.lessons.forEach(l => {
     localById[l.id] = l;
-    localByKey[lessonKey(l)] = l;
+    const k=lessonKey(l); localByKey[k]=k in localByKey ? null : l;
   });
 
   let added = 0, merged = 0;
   data.lessons.forEach(remote => {
     let local = localById[remote.id] || localByKey[lessonKey(remote)];
+    requireData(local || localByKey[lessonKey(remote)]!==null,'More than one matching lesson.');
     if (!local) {
       cur.lessons.push(remote);
       localById[remote.id] = remote;
       localByKey[lessonKey(remote)] = remote;
       added++;
     } else {
+      requireData(lessonKey(local)===lessonKey(remote),'Lesson content has changed. Keep a separate backup.');
+      remap.set(remote.id,local.id);
       mergeLesson(local, remote);
       merged++;
     }
@@ -1247,6 +1278,7 @@ function mergeImportedData(data) {
     if (Array.isArray(data.stickers.history)) {
       const seen = new Set(cur.stickers.history.map(h => h.compId + ':' + h.id));
       data.stickers.history.forEach(h => {
+        h.lessonId=remap.get(h.lessonId)||h.lessonId;
         const key = h.compId + ':' + h.id;
         if (!seen.has(key)) { cur.stickers.history.push(h); seen.add(key); }
       });
@@ -1275,24 +1307,17 @@ function mergeLesson(local, remote) {
     if (remote.updatedAt) local.updatedAt = remote.updatedAt;
   }
 
-  // Progress: keep the side with more completed sections
-  const localProg = local.progress || null;
-  const remoteProg = remote.progress || null;
-  const localDone = (localProg && localProg.completedSections || []).length;
-  const remoteDone = (remoteProg && remoteProg.completedSections || []).length;
-  if (remoteDone > localDone) {
-    local.progress = remoteProg;
-  } else if (remoteDone > 0 && remoteDone === localDone) {
-    // Same section count — merge sectionScores by max
-    local.progress = local.progress || {};
-    local.progress.sectionScores = local.progress.sectionScores || {};
-    Object.keys(remoteProg.sectionScores || {}).forEach(k => {
-      local.progress.sectionScores[k] = Math.max(
-        local.progress.sectionScores[k] || 0,
-        remoteProg.sectionScores[k] || 0
-      );
-    });
+  // Keep an entire run together. Never resurrect work older than a local completion.
+  const current=local.completions.every(c=>remote.completions.some(x=>x.id===c.id));
+  if(current && remote.completions.length>local.completions.length && local.progress){
+    // Do not turn the same finished run into another claimable reward.
+    (local.archivedProgress??=[]).push(local.progress);
+    delete local.progress;
   }
+  if(current && remote.progress && (!local.progress ||
+      remote.progress.completedSections.length>local.progress.completedSections.length &&
+      local.progress.completedSections.every(k=>remote.progress.completedSections.includes(k))))
+    local.progress=remote.progress;
 
   // Completions: union by ID, prefer non-empty notes
   local.completions = local.completions || [];
@@ -1307,15 +1332,17 @@ function mergeLesson(local, remote) {
     }
   });
 
-  // Skip request: keep the more recent one (by createdAt)
-  if (remote.skipRequest && typeof remote.skipRequest === 'object') {
+  // Never revive a dismissed or consumed grant.
+  local.closedRequests=[...new Set([...(local.closedRequests||[]),...(remote.closedRequests||[])])];
+  if(local.closedRequests.includes(local.skipRequest?.id)) delete local.skipRequest;
+  if (current && remote.skipRequest && !local.closedRequests.includes(remote.skipRequest.id)) {
     const lr = local.skipRequest;
-    if (!lr || (remote.skipRequest.createdAt || 0) > (lr.createdAt || 0)) {
+    if (!lr || (lr.id===remote.skipRequest.id && lr.status==='pending' && remote.skipRequest.status==='approved')) {
       local.skipRequest = remote.skipRequest;
     }
   }
 
-  // Practice attempts: union by timestamp (sort newest first after merge)
+  // Stored oldest first. Parent view reverses this list.
   if (Array.isArray(remote.attempts) && remote.attempts.length > 0) {
     local.attempts = local.attempts || [];
     const seen = new Set(local.attempts.map(a => a.timestamp));
@@ -1325,30 +1352,31 @@ function mergeLesson(local, remote) {
         seen.add(a.timestamp);
       }
     });
-    local.attempts.sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
+    local.attempts.sort((a, b) => a.timestamp-b.timestamp);
   }
 }
 
-function checkUrlImport() {
-  const params = new URLSearchParams(location.search);
+function checkUrlImport(query=location.search) {
+  const params = new URLSearchParams(query);
   const compact = params.get('d');
   const legacy = params.get('import');
   const skipReq = params.get('sr');
   const skipApp = params.get('sa');
-  if (!compact && !legacy && !skipReq && !skipApp) return;
+  if (!['d','sr','sa','import'].some(k=>params.has(k))) return;
   // Clean URL so reloading doesn't re-prompt
   history.replaceState({}, '', location.pathname);
   try {
+    requireData([...params].length===1 && (legacy?.length<=LIMIT*2 || (compact||skipReq||skipApp)?.length<=65536));
     if (skipReq) {
       const json = LZString.decompressFromEncodedURIComponent(skipReq);
       if (!json) throw new Error('Could not decompress link');
-      ingestSkipRequest(JSON.parse(json));
+      ingestSkipRequest(validateSkip(readJSON(json),'sr'));
       return;
     }
     if (skipApp) {
       const json = LZString.decompressFromEncodedURIComponent(skipApp);
       if (!json) throw new Error('Could not decompress link');
-      ingestSkipApproval(JSON.parse(json));
+      ingestSkipApproval(validateSkip(readJSON(json),'sa'));
       return;
     }
     let json;
@@ -1358,11 +1386,11 @@ function checkUrlImport() {
     } else {
       json = decodeURIComponent(escape(atob(decodeURIComponent(legacy))));
     }
-    const data = JSON.parse(json);
+    const data = readJSON(json);
     if (!data || !Array.isArray(data.lessons)) throw new Error('Missing lessons array');
     showImportDialog(data);
   } catch (e) {
-    alert('Invalid link: ' + e.message);
+    alert('This link is invalid or unsupported.');
   }
 }
 
@@ -1419,6 +1447,7 @@ function getRevisionSection(attemptIdx, type) {
 
 function renderSectionMenu() {
   const status = computeSectionStatus();
+  $('workload').textContent=state.phrases.length+' phrases · Saved after each section. '+(state.revisionAttempts.length && !canCompleteLesson() ? 'Finish both revision steps to earn dictation points.' : 'Three guided rounds, then one with a reference and one by ear.');
   els.sectionMenuScore.textContent = calcTotalScore() + ' / 100';
 
   els.sectionMenuList.innerHTML = '';
@@ -1442,7 +1471,7 @@ function renderSectionMenu() {
     let pts = '\u2014';
     if (item.isRevision) {
       const att = state.revisionAttempts[item.attemptIdx];
-      pts = att.phrases.length + ' phrases';
+      pts = att.phrases.length + (att.phrases.length===1?' phrase':' phrases');
     } else if (st === 'done') {
       pts = state.sectionScores[sec.id] + ' pts';
     } else {
@@ -1482,12 +1511,12 @@ function getCurrentChar() { return getCurrentPhrase()[state.currentCharIdx]; }
 function getCurrentPhraseIdx() { return state.phraseOrder[state.phraseOrderIdx]; }
 
 async function startLesson(lessonId) {
-  const lesson = Storage.getLesson(lessonId); if (!lesson) return;
+  const lesson = Storage.getLesson(lessonId); if (!lesson || state.mode!=='learner') return;
   state.currentLessonId = lessonId;
   state.phrases = lesson.phrases.slice();
 
   // Restore saved progress if any, otherwise start fresh
-  const saved = Storage.getLessonProgress(lessonId);
+  const saved = structuredClone(Storage.getLessonProgress(lessonId));
   if (saved) {
     state.sectionScores = saved.sectionScores || { guided: 0, free: 0, tingxie: 0, bonus: 0 };
     state.completedSections = saved.completedSections || [];
@@ -1513,7 +1542,7 @@ async function startLesson(lessonId) {
 
   // Fetch dict data for all unique characters
   const allChars = [...new Set(state.phrases.join('').split(''))].filter(c => CJK_REGEX.test(c));
-  await fetchDictData(allChars);
+  if (useDictionary()) fetchDictData(allChars);
   // Warm the HanziWriter stroke-data cache for every char in this lesson.
   // We don't await — the section menu is allowed to render while prefetch
   // continues in the background, and the per-writer loader will dedupe
@@ -1527,14 +1556,17 @@ async function startLesson(lessonId) {
 function persistLessonProgress() {
   if (!state.currentLessonId) return;
   Storage.saveLessonProgress(state.currentLessonId, {
-    sectionScores: state.sectionScores,
-    completedSections: state.completedSections,
-    revisionAttempts: state.revisionAttempts,
-    tingxieResults: state.tingxieResults,
+    ...Storage.getLessonProgress(state.currentLessonId),
+    sectionScores: structuredClone(state.sectionScores),
+    completedSections: structuredClone(state.completedSections),
+    revisionAttempts: structuredClone(state.revisionAttempts),
+    tingxieResults: structuredClone(state.tingxieResults),
   });
 }
 
 function enterSection(sectionId) {
+  if (state.mode!=='learner' || !$('screen-section-menu').classList.contains('active') ||
+      !['unlocked','done'].includes(computeSectionStatus()[sectionId])) return;
   state.activeSectionId = sectionId;
   const sec = getActiveSection();
 
@@ -1591,7 +1623,7 @@ function exitSection() {
 
   // Save the attempt stats record on the lesson for parent review
   if (state.attemptStats) {
-    Storage.addAttemptStats(state.currentLessonId, state.attemptStats);
+    state.finishedAttempt=state.attemptStats;
     state.attemptStats = null;
   }
 
@@ -1614,13 +1646,18 @@ function exitSection() {
   destroyWriters();
 
   // Persist progress so the student can come back later
-  persistLessonProgress();
+  Storage.transaction(()=>{
+    if(state.finishedAttempt) Storage.addAttemptStats(state.currentLessonId,state.finishedAttempt);
+    persistLessonProgress();
+  });
+  state.finishedAttempt=null;
+  state.activeSectionId=null;
 
   // Show confetti on section menu, then navigate
   const lesson = Storage.getLesson(state.currentLessonId);
   navigateTo('section-menu', lesson.name, {replace: true});
   // Remove practice from nav stack
-  state.navStack = state.navStack.filter(n => n.screenId !== 'practice');
+  state.navStack = state.navStack.filter(n => n.screenId !== 'practice' && n.screenId!=='section-menu'); state.navStack.push({screenId:'section-menu',title:lesson.name});
   launchConfetti(els.confettiContainerMenu);
 }
 
@@ -1646,7 +1683,8 @@ function checkAndAwardTingxie() {
 }
 
 function completeLesson() {
-  if (!canCompleteLesson()) return;
+  if (!canCompleteLesson() || !$('screen-section-menu').classList.contains('active') ||
+      !Storage.getLessonProgress(state.currentLessonId)) return;
   state.sectionScores.bonus = SECTION_SCORES.bonus;
   showResults();
 }
@@ -1687,7 +1725,7 @@ function renderPhraseWriters() {
       width: 36, height: 36, padding: 2,
       strokeColor: '#333', outlineColor: '#ddd',
       charDataLoader: hanziCharDataLoader,
-      onLoadCharDataError: handleCharDataError,
+      onLoadCharDataError: guardedLoadError(),
     });
     writer.showCharacter();
     writer.showOutline();
@@ -1731,18 +1769,11 @@ function revealTingxieChar(charIdx) {
   if (!box || box.classList.contains('completed')) return;
   box.classList.remove('active');
   box.classList.add('completed');
-  const char = getCurrentPhrase()[charIdx];
-  const writer = HanziWriter.create(box, char, {
-    width: 40, height: 40, padding: 2,
-    strokeColor: '#2c3e50', outlineColor: '#ddd',
-    charDataLoader: hanziCharDataLoader,
-    onLoadCharDataError: handleCharDataError,
-  });
-  writer.showCharacter();
-  writer.showOutline();
+  box.textContent='•';
 }
 
 function startCharacter() {
+  $('writing-tip').textContent='';
   const sec = getActiveSection();
   const char = getCurrentChar();
   state.charAttempts = 0;
@@ -1759,7 +1790,7 @@ function startCharacter() {
       width: 80, height: 80, padding: 5, strokeColor: '#333', outlineColor: '#ccc',
       strokeAnimationSpeed: 1, delayBetweenStrokes: 300,
       charDataLoader: hanziCharDataLoader,
-      onLoadCharDataError: handleCharDataError,
+      onLoadCharDataError: guardedLoadError(),
     });
   } else {
     els.refArea.classList.add('hidden');
@@ -1774,7 +1805,9 @@ function startCharacter() {
 function createQuizWriter(char, showOutline) {
   els.quizWriterTarget.innerHTML = '';
   const container = $('practice-bottom');
-  const size = Math.min(container.clientWidth - 20, container.clientHeight - 20, 320);
+  const size = padSize();
+  const ticket=++writerVersion;
+  state.quizWriter?.cancelQuiz();
 
   state.quizWriter = HanziWriter.create(els.quizWriterTarget, char, {
     width: size, height: size, padding: 15,
@@ -1786,13 +1819,13 @@ function createQuizWriter(char, showOutline) {
     highlightOnComplete: false,
     leniency: 2.5,
     charDataLoader: hanziCharDataLoader,
-    onLoadCharDataError: handleCharDataError,
+    onLoadCharDataError: err=>{if(ticket===writerVersion)handleCharDataError(err);},
   });
 
   state.quizWriter.quiz({
-    onCorrectStroke: onCorrectStroke,
-    onMistake: onMistake,
-    onComplete: onCharComplete,
+    onCorrectStroke: d=>ticket===writerVersion && onCorrectStroke(d),
+    onMistake: d=>ticket===writerVersion && onMistake(d),
+    onComplete: d=>ticket===writerVersion && onCharComplete(d),
   });
 }
 
@@ -1802,12 +1835,12 @@ function createQuizWriter(char, showOutline) {
 function onCorrectStroke() { flashFeedback('green'); }
 function onMistake() {
   flashFeedback('red');
-  els.quizWriterTarget.classList.add('shake');
+  $('writing-tip').textContent=state.activeSectionId==='tingxie'?'Try the next stroke again.':'Check the stroke direction. Tap Strokes to watch.';
   setTimeout(() => els.quizWriterTarget.classList.remove('shake'), 400);
 }
 
 function onCharComplete(data) {
-  if (state.isAnimating) return;
+  if (state.isAnimating || state.waitingPrompt) return;
   lockAnim();
   const sec = getActiveSection();
   const isGuided = sec.showOutline && state.roundNum <= state.guidedTotal;
@@ -1818,7 +1851,7 @@ function onCharComplete(data) {
     state.attemptStats.totalMistakes += (data.totalMistakes || 0);
   }
 
-  // For tingxie, track per-char results and reveal the character box
+  // Record the threshold result without showing the reference character.
   if (sec.perCharScoring) {
     state.tingxieCharResults[state.currentCharIdx] = (data.totalMistakes <= MAX_MISTAKES_UNGUIDED);
     revealTingxieChar(state.currentCharIdx);
@@ -1862,13 +1895,16 @@ function onRoundComplete() {
   // Store tingxie results for this phrase
   if (sec.perCharScoring) {
     state.tingxieResults[getCurrentPhraseIdx()] = state.tingxieCharResults.slice();
+    if(state.attemptStats) state.attemptStats.results=structuredClone(state.tingxieResults);
   }
 
   // Phrase just finished — celebrate with confetti + 1s pause
   lockAnim();
   launchConfetti(els.confettiContainer);
   const isMultiRoundSection = sec.id === 'guided' || sec.id.indexOf('revision-') === 0;
+  const ticket=writerVersion;
   setTimeout(() => {
+    if(ticket!==writerVersion)return;
     unlockAnim();
     if (isMultiRoundSection) {
       if (state.roundNum < state.guidedTotal) {
@@ -1902,7 +1938,7 @@ function advancePhrase() {
 // SKIP
 // ============================================
 function skipCharacter() {
-  if (state.isAnimating) return;
+  if (state.isAnimating || state.waitingPrompt) return;
   const sec = getActiveSection();
   if (sec.perCharScoring) {
     state.tingxieCharResults[state.currentCharIdx] = false;
@@ -1925,10 +1961,11 @@ function updateControls() {
   els.btnGuided.classList.toggle('hidden', !ctrls.includes('guided'));
   els.btnAnimate.classList.toggle('hidden', !ctrls.includes('animate'));
   els.btnSkip.classList.toggle('hidden', !ctrls.includes('skip'));
+  els.btnSkip.title=sec.perCharScoring?'Skip and review this phrase':'Move to the next character';
 }
 
 function switchToGuided() {
-  if (state.isAnimating) return;
+  if (state.isAnimating || state.activeSectionId==='tingxie') return;
   state.guidedTotal++;
   state.roundNum = state.guidedTotal;
   createQuizWriter(getCurrentChar(), true);
@@ -1958,7 +1995,7 @@ function restartCurrentTrace() {
 function showAnimation() {
   if (state.isAnimating || !state.refWriter) return;
   lockAnim();
-  state.refWriter.animateCharacter({ onComplete: () => { unlockAnim(); } });
+  const ticket=writerVersion; state.refWriter.animateCharacter({ onComplete: () => { if(ticket===writerVersion)unlockAnim(); } });
 }
 
 // ============================================
@@ -1970,6 +2007,7 @@ function updatePracticeUI() {
   // Phrase bar
   els.phraseProgress.textContent = 'Phrase ' + (state.phraseOrderIdx + 1) + '/' + state.phraseOrder.length;
   els.practiceScore.textContent = sec.name;
+  els.phraseCharsDisplay.querySelector('.active')?.scrollIntoView({block:'nearest',inline:'center'});
 
   updatePhraseHighlight();
 
@@ -1998,6 +2036,7 @@ function showResults() {
   const lesson = Storage.getLesson(state.currentLessonId);
   const cycle = lesson.completions.length;
 
+  const sticker=Storage.transaction(()=>{
   const comp = Storage.addCompletion(state.currentLessonId, {
     cycle: cycle + 1, score: total, maxScore: 100,
   });
@@ -2012,6 +2051,10 @@ function showResults() {
     Storage.setSkipRequest(state.currentLessonId, null);
   }
 
+  return sticker;
+  });
+  state.navStack=[{screenId:'learner',title:'Lessons'}];
+  $('earned-explanation').textContent='Completion points include practice and corrections. They show the work you finished, not first-try accuracy.';
   els.scoreSummary.innerHTML =
     '<div class="score-big">' + total + ' / 100</div>' +
     '<div>Guided: ' + state.sectionScores.guided + ' \u00b7 Free: ' + state.sectionScores.free +
@@ -2021,7 +2064,7 @@ function showResults() {
   els.stickerReveal.classList.remove('hidden');
   els.stickerReveal.querySelector('.sticker-reveal-label').textContent =
     sticker.isNew ? 'New sticker unlocked!' : 'Bonus sticker!';
-  els.stickerRevealImg.src = stickerUrl(sticker.id);
+  els.stickerRevealImg.alt='Sticker '+sticker.id; els.stickerRevealImg.src = stickerUrl(sticker.id);
   els.stickerRevealProgress.textContent =
     Storage.getStickerCount() + ' / ' + STICKER_POOL_SIZE + ' collected';
 
@@ -2048,7 +2091,7 @@ function fetchCharDataOnce(char) {
   const ctrl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
   const timer = ctrl ? setTimeout(() => ctrl.abort(), CHAR_DATA_TIMEOUT_MS) : null;
   const opts = ctrl ? { signal: ctrl.signal, cache: 'force-cache' } : { cache: 'force-cache' };
-  return fetch(HANZI_DATA_URL + encodeURIComponent(char) + '.json', opts)
+  return fetch(('木本早安你好'.includes(char)?'strokes/':HANZI_DATA_URL) + encodeURIComponent(char) + '.json', opts)
     .then(r => {
       if (timer) clearTimeout(timer);
       if (!r.ok) throw new Error('http ' + r.status);
@@ -2099,8 +2142,12 @@ function hanziCharDataLoader(char, onComplete, onErr) {
 // onLoadCharDataError fires from any HanziWriter once retries are exhausted.
 // We surface a single connection-error dialog with a retry button so the
 // learner is never staring at a frozen UI.
+function guardedLoadError(){
+  const section=state.activeSectionId, attempt=state.attemptStats;
+  return reason=>{if(state.activeSectionId===section && state.attemptStats===attempt)handleCharDataError(reason);};
+}
 function handleCharDataError(reason) {
-  console.warn('char data load failed:', reason);
+  if(!$('screen-practice').classList.contains('active')) return;
   if (els.netErrorDialog) els.netErrorDialog.classList.remove('hidden');
   // Free the animation lock so the retry can re-enter onCharComplete.
   unlockAnim();
@@ -2115,8 +2162,7 @@ function retryAfterNetError() {
   // Re-enter the practice screen state from the current character. If we're
   // not on the practice screen, just dismiss.
   if (!state.activeSectionId) return;
-  destroyWriters();
-  startPhrase();
+  destroyWriters();renderPhraseWriters();startCharacter();
 }
 
 // ============================================
@@ -2138,21 +2184,24 @@ function numPinyinToTone(s) {
 
 async function fetchDictData(chars) {
   await Promise.all(chars.map(async ch => {
-    if (state.dictCache[ch]) return;
+    if (state.dictCache[ch] || '木本'.includes(ch)) return;
     try {
       const r = await fetch(CEDICT_URL + encodeURIComponent(ch) + '.json');
       if (!r.ok) throw 0; const d = await r.json();
+      if(d.pinyin?.length!==1){state.dictCache[ch]={pinyin:'',meaning:'Check the reading with an adult.'};return;}
       const py = (d.pinyin||[])[0]; const def = Object.values(d.definitions||{})[0]||'';
       state.dictCache[ch] = { pinyin: py ? numPinyinToTone(py) : '\u2014', meaning: def.split(/;\s*/).filter(Boolean).slice(0,2).join('; ') };
-    } catch(e) { state.dictCache[ch] = { pinyin:'\u2014', meaning:'\u2014' }; }
+    } catch(e) { state.dictCache[ch] = { pinyin:'', meaning:'Dictionary unavailable' }; }
+    finally {if(state.activeSectionId && $('screen-practice').classList.contains('active') && getCurrentChar()===ch) updateCharDetails();}
   }));
 }
 
 function updateCharDetails() {
   const sec = getActiveSection();
-  if (!sec.showRef) return;
+  if (!sec.showRef) { els.pinyinDisplay.textContent=els.meaningDisplay.textContent=''; return; }
   const ch = getCurrentChar();
-  const info = state.dictCache[ch] || { pinyin:'', meaning:'' };
+  const localGloss={木:{pinyin:'mù',meaning:'wood'},本:{pinyin:'běn',meaning:'counts books in 一本书'}};
+  const info = localGloss[ch] || state.dictCache[ch] || { pinyin:'', meaning:useDictionary()?'Checking dictionary…':'' };
   els.pinyinDisplay.textContent = info.pinyin;
   els.meaningDisplay.textContent = info.meaning;
 }
@@ -2160,62 +2209,9 @@ function updateCharDetails() {
 // ============================================
 // SPEECH
 // ============================================
-let voicesReady = false;
-function ensureVoices() {
-  return new Promise(r => {
-    if (speechSynthesis.getVoices().length) { voicesReady = true; r(); return; }
-    speechSynthesis.addEventListener('voiceschanged', () => { voicesReady = true; r(); }, {once: true});
-  });
-}
-function testSpeech() {
-  if (!('speechSynthesis' in window)) {
-    alert('speechSynthesis API is NOT available in this browser');
-    return;
-  }
-  // Speak FIRST, while user gesture is still fresh (alert consumes it)
-  const voices = speechSynthesis.getVoices();
-  const zhVoices = voices.filter(v => v.lang.toLowerCase().startsWith('zh'));
-  let lastError = '';
-  try {
-    speechSynthesis.cancel();
-    const u = new SpeechSynthesisUtterance('\u4F60\u597D');
-    u.lang = 'zh-CN'; u.rate = 0.8; u.volume = 1;
-    if (zhVoices[0]) u.voice = zhVoices[0];
-    u.onerror = (e) => { lastError = e.error || 'unknown'; };
-    speechSynthesis.speak(u);
-  } catch (e) {
-    lastError = 'exception: ' + e.message;
-  }
-  // Report after speak is queued
-  setTimeout(() => {
-    let report = 'Total voices: ' + voices.length + '\n';
-    report += 'Chinese voices: ' + zhVoices.length + '\n';
-    if (zhVoices.length > 0) {
-      report += '\nChinese voices found:\n';
-      zhVoices.slice(0, 9).forEach(v => { report += '  - ' + v.name + ' (' + v.lang + ')\n'; });
-    }
-    report += '\nspeaking: ' + speechSynthesis.speaking + '\n';
-    report += 'pending: ' + speechSynthesis.pending + '\n';
-    if (lastError) report += '\nERROR: ' + lastError;
-    alert(report);
-  }, 300);
-}
-
-async function speakText(text) {
-  if (!('speechSynthesis' in window) || !text) return;
-  speechSynthesis.cancel();
-  if (!voicesReady) await ensureVoices();
-  const u = new SpeechSynthesisUtterance(text);
-  u.lang = 'zh-CN'; u.rate = 0.8;
-  const v = speechSynthesis.getVoices().find(v => v.lang.toLowerCase().startsWith('zh'));
-  if (v) u.voice = v;
-  speechSynthesis.speak(u);
-}
-
-// ============================================
-// UTILITIES
-// ============================================
+// Audio lifecycle and local voice selection live in family.js.
 function destroyWriters() {
+  writerVersion++; state.quizWriter?.cancelQuiz();
   if (state.refWriter) { els.refWriterTarget.innerHTML=''; state.refWriter=null; }
   els.quizWriterTarget.innerHTML=''; state.quizWriter=null;
   state.phraseWriters = [];
@@ -2243,9 +2239,10 @@ function flashFeedback(color) {
 function showSuccessFlash(text, cb) {
   if (!text) { if(cb) cb(); return; }
   const o=els.successOverlay; o.querySelector('.overlay-text').textContent=text;
-  o.classList.remove('hidden'); setTimeout(()=>{o.classList.add('hidden');if(cb)cb();},800);
+  const ticket=writerVersion; o.classList.remove('hidden'); setTimeout(()=>{if(ticket!==writerVersion)return;o.classList.add('hidden');if(cb)cb();},450);
 }
 function launchConfetti(container) {
+  if(matchMedia('(prefers-reduced-motion: reduce)').matches)return;
   container = container || els.confettiContainer;
   container.innerHTML='';
   const colors=['#ff6b6b','#ffd93d','#6bcb77','#4d96ff','#ff8cc8','#a855f7'];

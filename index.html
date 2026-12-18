@@ -1,15 +1,18 @@
 <!DOCTYPE html>
-<html lang="zh">
+<html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
-  <title>Chinese Character Tutor</title>
-  <link rel="stylesheet" href="style.css?v=42">
+  <meta name="referrer" content="no-referrer">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>写华语</title>
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="family.css">
 </head>
 <body>
 
   <!-- Top Bar -->
-  <div id="top-bar" class="hidden">
+  <div id="top-bar">
+    <button id="brand" lang="zh-Hans" aria-label="写华语" onclick="goHome()"><span>写</span>华语</button>
     <div class="top-bar-left">
       <button id="btn-back" class="top-btn" aria-label="Back">
         <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>
@@ -18,42 +21,36 @@
         <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>
       </button>
     </div>
-    <div id="top-title"></div>
+    <button id="crumb" hidden></button><div id="top-title"></div>
+    <button id="launcher" aria-label="Application menu" aria-haspopup="dialog"><i></i></button>
     <button id="btn-mode-switch" class="top-btn" aria-label="Switch mode">
-      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
-    </button>
+      Learner</button>
   </div>
 
   <!-- SCREEN: Home -->
   <div id="screen-home" class="screen active">
     <div class="home-container">
-      <h1 class="app-logo">Character Tutor</h1>
-      <p class="home-subtitle">Learn to write Chinese characters</p>
-      <div class="home-buttons">
-        <button id="btn-enter-learner" class="mode-btn learner-btn">
-          <span class="mode-icon">&#x1F393;</span>
-          <span class="mode-label">Learner</span>
-        </button>
-        <button id="btn-enter-parent" class="mode-btn parent-btn">
-          <span class="mode-icon">&#x1F4DD;</span>
-          <span class="mode-label">Parent / Teacher</span>
-        </button>
-      </div>
-      <div class="home-data-actions">
-        <button id="btn-export-data" class="btn-link">Export Data</button>
-        <button id="btn-import-data" class="btn-link">Import Data</button>
-        <button id="btn-share-data" class="btn-link">Share Data</button>
-        <button id="btn-test-speech" class="btn-link">Test Speech</button>
-        <input type="file" id="import-file-input" accept=".ctutor,.json,application/json" class="hidden">
-      </div>
+      <article class="destination">
+        <div><h1>Learn &amp; Practise</h1><p>Discover characters, practise writing and get ready for 听写.</p>
+        <button class="primary" id="btn-enter-learner">Choose a lesson →</button>
+        <button class="link" id="try-demo" onclick="pilot.open()">Try the demo · 木 and 本</button></div>
+        <img src="assets/garden.webp" alt="Otter and Gecko cross a garden bridge">
+      </article>
+      <article class="destination">
+        <div><h2>Parent &amp; Teacher</h2><p>Create lessons, review progress and manage rewards.</p>
+        <button class="primary" id="btn-enter-parent">Manage lessons →</button></div>
+        <img src="assets/study.webp" alt="The friends open a book in the study pavilion">
+      </article>
+      <div id="home-status"></div>
     </div>
   </div>
-
+  <div id="screen-pilot" class="screen hidden"><main id="pilot"></main></div>
+  <dialog id="popup" aria-labelledby="pop-title"></dialog>
   <!-- SCREEN: PIN Entry -->
   <div id="screen-pin" class="screen hidden">
     <div class="pin-container">
       <h2>Enter PIN</h2>
-      <input type="password" id="pin-input" maxlength="4" inputmode="numeric" pattern="[0-9]*" placeholder="----" autocomplete="off">
+      <input type="password" id="pin-input" aria-label="Parent PIN" maxlength="4" inputmode="numeric" pattern="[0-9]*" placeholder="----" autocomplete="off">
       <div id="pin-error" class="error hidden"></div>
       <button id="btn-pin-submit" class="btn-primary">Enter</button>
       <button id="btn-pin-cancel" class="btn-link">Cancel</button>
@@ -63,11 +60,14 @@
   <!-- SCREEN: Learner Dashboard -->
   <div id="screen-learner" class="screen hidden">
     <div class="learner-dashboard">
+      <div class="row"><h2 id="catalogue">Learn</h2><div class="buddy"></div></div>
+      <button class="panel demo-link" onclick="pilot.open()">Spot the difference · 木 and 本 <span>Try demo →</span></button>
       <div id="stickers-card" class="balance-card stickers-card">
         <div class="balance-label">My Stickers</div>
         <div id="stickers-amount" class="balance-amount">0</div>
       </div>
       <h3 class="section-heading">Your Lessons</h3>
+      <p class="notice">Only share links with someone you trust. Recipients and the hosting service may see their contents.</p>
       <div id="lesson-list-learner" class="lesson-list"></div>
       <div id="no-lessons-learner" class="empty-state hidden">
         <p>No lessons yet! Ask your parent or teacher to add some.</p>
@@ -108,6 +108,7 @@
   <!-- SCREEN: Parent Dashboard -->
   <div id="screen-parent" class="screen hidden">
     <div class="parent-dashboard">
+      <h2>Parent &amp; Teacher</h2>
       <div class="parent-stats">
         <div class="stat-item"><div id="stat-lessons" class="stat-value">0</div><div class="stat-label">Lessons</div></div>
         <div class="stat-item"><div id="stat-completions" class="stat-value">0</div><div class="stat-label">Completions</div></div>
@@ -124,6 +125,17 @@
       <h3 class="section-heading">Lessons</h3>
       <div id="lesson-list-parent" class="lesson-list"></div>
       <div id="no-lessons-parent" class="empty-state hidden"><p>No lessons yet. Tap "Add Lesson" to create one.</p></div>
+      <details class="panel"><summary>Backup, sharing &amp; audio</summary>
+      <p>Save a private copy before moving devices. Backups exclude your PIN and the demo. Shared links are readable by recipients and may appear in host logs.</p>
+      <div class="home-data-actions">
+        <button id="btn-export-data" class="btn-link">Export Data</button>
+        <button id="btn-import-data" class="btn-link">Import Data</button>
+        <button id="btn-share-data" class="btn-link">Share Data</button>
+        <button id="btn-test-speech" class="btn-link">Test Speech</button>
+        <input type="file" id="import-file-input" accept=".ctutor,.json,application/json" class="hidden">
+      </div>
+
+      <label><input type="checkbox" id="dictionary"> Look up characters online</label><p>Dictionary and stroke requests can reveal individual characters to jsDelivr. Check word meanings and readings with a fluent speaker.</p></details>
     </div>
   </div>
 
@@ -132,7 +144,8 @@
     <div class="form-container">
       <label class="form-label" for="lesson-name-input">Lesson Name</label>
       <input type="text" id="lesson-name-input" placeholder="e.g. Family Members" autocomplete="off">
-      <label class="form-label">Phrases (1-20)</label>
+      <label class="form-label">Phrases (1–20)</label>
+      <p>Check the preview and readings before assigning. Punctuation separates items or is removed. Stroke lookups may send individual characters to jsDelivr.</p>
       <div id="phrase-inputs-container" class="phrase-inputs-container"></div>
       <button id="btn-add-phrase" class="btn-add-phrase" type="button">+ Add another phrase</button>
       <div id="lesson-phrase-count" class="char-count">0 / 20 phrases</div>
@@ -153,7 +166,7 @@
         <div id="review-phrases" class="phrase-preview"></div>
       </div>
       <h3 class="section-heading">Practice Attempts</h3>
-      <div id="review-attempts" class="attempts-list"></div>
+      <p id="insight"></p><div id="review-attempts" class="attempts-list"></div>
       <div id="no-attempts" class="empty-state hidden"><p>No attempts yet.</p></div>
       <h3 class="section-heading">Completions</h3>
       <div id="review-completions" class="completions-list"></div>
@@ -188,7 +201,7 @@
       <div class="section-menu-header">
         <div id="section-menu-score" class="section-menu-score">0 / 100</div>
       </div>
-      <div id="section-menu-list" class="section-menu-list"></div>
+      <p id="workload"></p><div id="section-menu-list" class="section-menu-list"></div>
       <div class="section-menu-footer">
         <button id="btn-complete-lesson" class="btn-primary" disabled>Complete Lesson</button>
       </div>
@@ -216,7 +229,7 @@
       <div id="ref-info">
         <div id="pinyin-display"></div>
         <div id="meaning-display"></div>
-        <button id="btn-speak" class="btn-speak" aria-label="Speak character">
+        <button id="btn-speak" class="btn-speak" aria-label="Hear phrase">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>
         </button>
       </div>
@@ -228,7 +241,7 @@
       <button id="btn-speak-phrase" class="btn-speak-large" aria-label="Listen to phrase">
         <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
       </button>
-      <div class="tingxie-hint">Tap to listen again</div>
+      <div class="tingxie-hint" role="status"></div><button id="adult" class="link" onclick="adultPrompt()">An adult read it aloud</button><button class="link" onclick="navBack()">Pause</button>
     </div>
 
     <!-- Round progress -->
@@ -237,7 +250,7 @@
     </div>
 
     <!-- Tracing area -->
-    <div id="practice-bottom">
+    <div id="writing-tip" role="status"></div><div id="practice-bottom">
       <div id="quiz-writer-target"></div>
       <div id="feedback-overlay" class="hidden"></div>
     </div>
@@ -253,7 +266,7 @@
     <!-- Dialogs -->
     <div id="fail-dialog" class="dialog hidden">
       <div class="dialog-content">
-        <p>Not quite right!</p>
+        <p>Watch the strokes or try again without the outline.</p>
         <button id="btn-retry-guided" class="btn-secondary">Guided Trace</button>
         <button id="btn-retry-free" class="btn-secondary">Try Again</button>
         <button id="btn-fail-skip" class="btn-link hidden">Skip</button>
@@ -267,18 +280,19 @@
     <div id="net-error-dialog" class="dialog hidden">
       <div class="dialog-content">
         <p>Trouble loading characters.</p>
-        <p class="net-error-sub">Check your connection.</p>
-        <button id="btn-net-retry" class="btn-primary">Retry</button>
+        <p class="net-error-sub">Try again online or return to the lesson. Your score is safe.</p>
+        <button class="link" onclick="navBack()">Back to lesson</button><button id="btn-net-retry" class="btn-primary">Retry</button>
       </div>
     </div>
   </div>
 
   <!-- SCREEN: Reward / Results -->
   <div id="screen-reward" class="screen hidden">
-    <div class="reward-container">
+    <div class="reward-container"><div class="buddy"></div>
       <div id="confetti-container"></div>
       <h1>Lesson Complete!</h1>
       <div id="score-summary" class="score-summary"></div>
+      <p id="earned-explanation"></p>
       <div id="sticker-reveal" class="sticker-reveal hidden">
         <div class="sticker-reveal-label"></div>
         <img id="sticker-reveal-img" class="sticker-reveal-img" alt="">
@@ -296,7 +310,7 @@
   <!-- Import Options Dialog -->
   <div id="import-dialog" class="dialog hidden">
     <div class="dialog-content">
-      <p>Import Chinese Tutor data?</p>
+      <p>Import 写华语 data?</p><p>Only accept trusted links. Shared data can include approvals, notes and claims.</p>
       <div id="import-summary" class="import-summary"></div>
       <button id="btn-import-merge" class="btn-primary">Merge</button>
       <div id="import-more-options" class="hidden">
@@ -307,8 +321,11 @@
     </div>
   </div>
 
-  <script src="https://cdn.jsdelivr.net/npm/hanzi-writer@3/dist/hanzi-writer.min.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/lz-string@1.5.0/libs/lz-string.min.js"></script>
-  <script src="app.js?v=52"></script>
+  <script src="vendor/hanzi-writer.min.js"></script>
+  <script src="vendor/lz-string.js"></script>
+  <script src="integrity.js"></script>
+  <script src="app.js"></script>
+  <script src="family.js"></script>
+  <script src="pilot.js"></script>
 </body>
 </html>
